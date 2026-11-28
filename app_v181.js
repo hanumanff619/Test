@@ -1,5 +1,5 @@
 // ============================================================================
-// Směnářek 1.8.2 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
+// Směnářek 1.8.3 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
 // ============================================================================
 
 const MEAL_DEDUCT = 40;
@@ -214,7 +214,7 @@ function setShift(dateStr, t, rerender = true) {
     if (rerender) renderCalendar();
 }
 
-// Zjistí výchozí nárok na stravenku a oběd pro daný den a směnu
+// Výchozí nárok na stravenku a oběd pro daný den a směnu
 function getDefaultDayMeals(dt, t) {
     if (!t || t === 'V' || t === 'L' || t === 'LD') return { mc: 0, lc: 0 };
     const noL = isSat(dt) || isHoliday(dt);
@@ -248,7 +248,7 @@ function getDefaultDayMeals(dt, t) {
     return { mc, lc };
 }
 
-// Vrátí výsledný počet stravenek a obědů po zohlednění ručního přepínače
+// Výsledný počet stravenek a obědů po zohlednění ručního přepínače
 function getEffectiveDayMeals(dt, dateStr, t) {
     const def = getDefaultDayMeals(dt, t);
     let lc = def.lc;
@@ -269,7 +269,7 @@ function toggleDayLunch(dateStr) {
 
     if (!state.dayLunch) state.dayLunch = {};
     if (nextState === defState) {
-        delete state.dayLunch[dateStr]; // Návrat k výchozímu stavu směny
+        delete state.dayLunch[dateStr];
     } else {
         state.dayLunch[dateStr] = nextState;
     }
@@ -672,16 +672,23 @@ function calcPay() {
     const mealDeduct = mc * MEAL_DEDUCT;                      
     const lunchDeduct = lc * LUNCH_DEDUCT;                    
     
-    // 1. Hrubá mzda
+    // 1. Hrubá mzda (bez cafeterie, která jde mimo výplatu na účet)
     const gross = basePay + odpoPay + nightPay + weekPay + holWorkedPay + otExtraPay + primeP + vacPay + docPay + unworkedHolPay + annB + fund + satB + hlukPay + continuousPay;
 
-    // 2. Čistá mzda vypočtená přímo z hrubé (daně a odvody)
-    const soc = Math.round(gross * 0.065);
-    const hlth = Math.round(gross * 0.045);
-    const tax = Math.max(0, (Math.ceil(gross) - soc - hlth) * 0.15 - 2570);
-    const netBeforeFood = gross - soc - hlth - tax;
+    // 2. Základ pro odvody a daň zahrnuje i cafeterii (1 000 Kč), stejně jako Elanor v Madetě
+    const cafGross = state.cafeteria_ok ? 1000 : 0;
+    const taxGross = gross + cafGross;
 
-    // 3. Finální částka k výplatě na účet (až po odečtu obědů a stravenek z čisté mzdy)
+    // 3. Odvody zaměstnance (7,1 % sociální + 4,5 % zdravotní)
+    const soc = Math.ceil(taxGross * 0.071);
+    const hlth = Math.ceil(taxGross * 0.045);
+
+    // 4. Záloha na daň z příjmu (15 % ze základu zaokrouhleného na stokoruny nahoru, minus sleva 2 570 Kč)
+    const taxBase = Math.ceil(taxGross / 100) * 100;
+    const tax = Math.max(0, Math.ceil(taxBase * 0.15) - 2570);
+
+    // 5. Čistá mzda (před odečtem jídla) a finální částka k výplatě na účet (po odečtu obědů a stravenek)
+    const netBeforeFood = gross - soc - hlth - tax;
     const net = netBeforeFood - (mealDeduct + lunchDeduct);
 
     if ($('pay')) {
@@ -763,7 +770,6 @@ function renderCalendar() {
             const isCustom = (state.dayHours && state.dayHours[key] != null);
             const customVal = isCustom ? state.dayHours[key] : null;
 
-            // Ikona vlevo nahoře, pokud byl oběd ručně odebrán nebo přidán
             let lunchBadge = '';
             if (t && state.dayLunch && state.dayLunch[key] !== undefined) {
                 lunchBadge = state.dayLunch[key] ? '<div class="lunch-icon" title="Oběd přidán">🍽️</div>' : '<div class="lunch-icon" title="Bez oběda">🚫</div>';
