@@ -1,5 +1,5 @@
 // ============================================================================
-// Směnářek 1.8.3 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
+// Směnářek 1.8.4 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
 // ============================================================================
 
 const MEAL_DEDUCT = 40;
@@ -41,7 +41,6 @@ let state = JSON.parse(localStorage.getItem('smenarek_state_v181') || '{}');
 
 if (!state.shifts) state.shifts = {};
 if (!state.dayHours) state.dayHours = {};
-if (!state.dayLunch) state.dayLunch = {}; // Ruční přepsání oběda: true = má oběd, false = bez oběda
 if (!state.rates) state.rates = {};
 if (!state.mode) state.mode = '12';
 if (state.bonus_pct == null) state.bonus_pct = 10;
@@ -53,6 +52,11 @@ if (!state.monthRates) state.monthRates = {};
 if (!state.monthOvertime) state.monthOvertime = {};
 if (!state.monthOTIn) state.monthOTIn = {};
 if (!state.monthOTOut) state.monthOTOut = {};
+
+if (!state.monthLunchPlus) state.monthLunchPlus = {};
+if (!state.monthLunchMinus) state.monthLunchMinus = {};
+if (!state.monthMealPlus) state.monthMealPlus = {};
+if (!state.monthMealMinus) state.monthMealMinus = {};
 
 if (!state.avg) {
     state.avg = {
@@ -206,90 +210,11 @@ function setShift(dateStr, t, rerender = true) {
     if (t === '') {
         delete state.shifts[dateStr];
         delete state.dayHours[dateStr];
-        if (state.dayLunch) delete state.dayLunch[dateStr];
     } else {
         state.shifts[dateStr] = t;
     }
     save();
     if (rerender) renderCalendar();
-}
-
-// Výchozí nárok na stravenku a oběd pro daný den a směnu
-function getDefaultDayMeals(dt, t) {
-    if (!t || t === 'V' || t === 'L' || t === 'LD') return { mc: 0, lc: 0 };
-    const noL = isSat(dt) || isHoliday(dt);
-    let mc = 0, lc = 0;
-
-    if (t === 'N') {
-        mc = 2;
-    } else if (t === 'D') {
-        if (isW(dt)) mc = 2;
-        else { mc = 1; if (!noL) lc = 1; else mc += 1; }
-    } else if (t === 'R' || t === 'RJ' || t === 'O' || t === 'F' || t === 'FO' || t === 'F16' || t === '1/2') {
-        if (t === 'FO') {
-            mc = 1;
-        } else if (t === 'F16') {
-            mc = 1; lc = 1;
-        } else if (state.mode === '7.75') {
-            if (t === 'O' || t === 'F') mc = 1;
-            else if (t === 'R' || t === 'RJ') {
-                if (isW(dt)) mc = 1;
-                else if (!isHoliday(dt)) {
-                    if (!noL) lc = 1; else mc = 1;
-                }
-            }
-        } else {
-            if (isW(dt)) mc = 1;
-            else if (!isHoliday(dt)) {
-                if (!noL) lc = 1; else mc = 1;
-            }
-        }
-    }
-    return { mc, lc };
-}
-
-// Výsledný počet stravenek a obědů po zohlednění ručního přepínače
-function getEffectiveDayMeals(dt, dateStr, t) {
-    const def = getDefaultDayMeals(dt, t);
-    let lc = def.lc;
-    if (state.dayLunch && state.dayLunch[dateStr] !== undefined) {
-        lc = state.dayLunch[dateStr] ? 1 : 0;
-    }
-    return { mc: def.mc, lc };
-}
-
-function toggleDayLunch(dateStr) {
-    if (!dateStr || !state.shifts[dateStr]) return;
-    const parts = dateStr.split('-').map(Number);
-    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-    const t = state.shifts[dateStr];
-    const currentEffective = getEffectiveDayMeals(dt, dateStr, t).lc > 0;
-    const nextState = !currentEffective;
-    const defState = getDefaultDayMeals(dt, t).lc > 0;
-
-    if (!state.dayLunch) state.dayLunch = {};
-    if (nextState === defState) {
-        delete state.dayLunch[dateStr];
-    } else {
-        state.dayLunch[dateStr] = nextState;
-    }
-    save();
-    renderCalendar();
-}
-
-function updateLunchButtonLabel() {
-    const btn = $('toggleLunch');
-    if (!btn) return;
-    if (!selectedDate || !state.shifts[selectedDate]) {
-        btn.textContent = '🍽️ Oběd';
-        btn.style.opacity = '0.6';
-        return;
-    }
-    btn.style.opacity = '1';
-    const parts = selectedDate.split('-').map(Number);
-    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-    const hasLunch = getEffectiveDayMeals(dt, selectedDate, state.shifts[selectedDate]).lc > 0;
-    btn.textContent = hasLunch ? '🍽️ Oběd: ANO' : '🚫 Oběd: NE';
 }
 
 function getDefaultShiftHours(t) {
@@ -355,6 +280,23 @@ function bindInputsOnce() {
             calcPay();
         };
     }
+
+    const monthFoodInputs = [
+        ['lunch_plus', 'monthLunchPlus'],
+        ['lunch_minus', 'monthLunchMinus'],
+        ['meal_plus', 'monthMealPlus'],
+        ['meal_minus', 'monthMealMinus']
+    ];
+    monthFoodInputs.forEach(([id, storeKey]) => {
+        const el = $(id);
+        if (!el) return;
+        el.oninput = e => {
+            const key = ym(current);
+            state[storeKey][key] = e.target.value === '' ? null : Math.max(0, Math.round(nval(e.target.value)));
+            save();
+            calcPay();
+        };
+    });
 
     if ($('bonus_pct')) {
         $('bonus_pct').value = state.bonus_pct;
@@ -436,17 +378,7 @@ function bindInputsOnce() {
     if ($('setToday')) {
         $('setToday').onclick = () => {
             const k = ymd(new Date());
-            selectedDate = k;
             setShift(k, nextCode(state.shifts[k] || ''));
-        };
-    }
-    if ($('toggleLunch')) {
-        $('toggleLunch').onclick = () => {
-            if (selectedDate) {
-                toggleDayLunch(selectedDate);
-            } else {
-                alert('Nejdřív klikni v kalendáři na den se směnou, u kterého chceš oběd odebrat nebo přidat.');
-            }
         };
     }
     if ($('clearDay')) {
@@ -484,6 +416,10 @@ function refreshMonthScopedInputs() {
     if ($('rate_nepretrzity')) $('rate_nepretrzity').value = state.monthOvertime[key] ?? '';
     if ($('ot_prev_in')) $('ot_prev_in').value = state.monthOTIn[key] ?? '';
     if ($('ot_prev_out')) $('ot_prev_out').value = state.monthOTOut[key] ?? '';
+    if ($('lunch_plus')) $('lunch_plus').value = state.monthLunchPlus[key] ?? '';
+    if ($('lunch_minus')) $('lunch_minus').value = state.monthLunchMinus[key] ?? '';
+    if ($('meal_plus')) $('meal_plus').value = state.monthMealPlus[key] ?? '';
+    if ($('meal_minus')) $('meal_minus').value = state.monthMealMinus[key] ?? '';
 }
 
 function updateStats() {
@@ -658,38 +594,64 @@ function calcPay() {
     let mc = 0, lc = 0, satB = 0;
     for (let i = 1; i <= daysIn(current.getFullYear(), current.getMonth()); i++) {
         const dt = new Date(current.getFullYear(), current.getMonth(), i);
-        const dateStr = ymd(dt);
-        const t = state.shifts[dateStr];
+        const t = state.shifts[ymd(dt)];
         if (!t || t === 'V' || t === 'L' || t === 'LD') continue;
+        const noL = isSat(dt) || isHoliday(dt);
 
-        if ((t === 'R' || t === 'RJ') && isSat(dt)) satB += 500;
-
-        const dayMeals = getEffectiveDayMeals(dt, dateStr, t);
-        mc += dayMeals.mc;
-        lc += dayMeals.lc;
+        if (t === 'N') {
+            mc += 2;
+        } else if (t === 'D') { 
+            if (isW(dt)) mc += 2; 
+            else { mc += 1; if(!noL) lc++; else mc++; } 
+        } else if (t === 'R' || t === 'RJ' || t === 'O' || t === 'F' || t === 'FO' || t === 'F16' || t === '1/2') { 
+            if ((t === 'R' || t === 'RJ') && isSat(dt)) satB += 500;
+            
+            if (t === 'FO') {
+                mc += 1; 
+            } else if (t === 'F16') {
+                mc += 1; lc += 1;
+            } else if (state.mode === '7.75') {
+                if (t === 'O' || t === 'F') mc += 1; 
+                else if (t === 'R' || t === 'RJ') {
+                    if (isW(dt)) mc += 1;
+                    else if (!isHoliday(dt)) {
+                        if (!noL) lc++; else mc++;
+                    }
+                }
+            } else {
+                if (isW(dt)) mc += 1; 
+                else if (!isHoliday(dt)) {
+                    if(!noL) lc++; else mc++; 
+                }
+            }
+        }
     }
+
+    // Korekce obědů a stravenek podle zadaných + / − políček pro daný měsíc
+    const lPlus = nval(state.monthLunchPlus[ymKey]);
+    const lMinus = nval(state.monthLunchMinus[ymKey]);
+    const mPlus = nval(state.monthMealPlus[ymKey]);
+    const mMinus = nval(state.monthMealMinus[ymKey]);
+
+    lc = Math.max(0, lc + lPlus - lMinus);
+    mc = Math.max(0, mc + mPlus - mMinus);
 
     const mealDeduct = mc * MEAL_DEDUCT;                      
     const lunchDeduct = lc * LUNCH_DEDUCT;                    
     
-    // 1. Hrubá mzda (bez cafeterie, která jde mimo výplatu na účet)
+    // 1. Hrubá mzda (cafeterie jde úplně mimo mzdu, odvody i daň)
     const gross = basePay + odpoPay + nightPay + weekPay + holWorkedPay + otExtraPay + primeP + vacPay + docPay + unworkedHolPay + annB + fund + satB + hlukPay + continuousPay;
 
-    // 2. Základ pro odvody a daň zahrnuje i cafeterii (1 000 Kč), stejně jako Elanor v Madetě
-    const cafGross = state.cafeteria_ok ? 1000 : 0;
-    const taxGross = gross + cafGross;
+    // 2. Odvody zaměstnance (7,1 % sociální + 4,5 % zdravotní)
+    const soc = Math.ceil(gross * 0.071);
+    const hlth = Math.ceil(gross * 0.045);
 
-    // 3. Odvody zaměstnance (7,1 % sociální + 4,5 % zdravotní)
-    const soc = Math.ceil(taxGross * 0.071);
-    const hlth = Math.ceil(taxGross * 0.045);
-
-    // 4. Záloha na daň z příjmu (15 % ze základu zaokrouhleného na stokoruny nahoru, minus sleva 2 570 Kč)
-    const taxBase = Math.ceil(taxGross / 100) * 100;
+    // 3. Záloha na daň z příjmu (15 % ze základu zaokrouhleného na celé stokoruny nahoru, minus sleva 2 570 Kč)
+    const taxBase = Math.ceil(gross / 100) * 100;
     const tax = Math.max(0, Math.ceil(taxBase * 0.15) - 2570);
 
-    // 5. Čistá mzda (před odečtem jídla) a finální částka k výplatě na účet (po odečtu obědů a stravenek)
-    const netBeforeFood = gross - soc - hlth - tax;
-    const net = netBeforeFood - (mealDeduct + lunchDeduct);
+    // 4. Čistá mzda (odečet obědů a stravenek až z vypočtené čisté mzdy)
+    const net = gross - soc - hlth - tax - (mealDeduct + lunchDeduct);
 
     if ($('pay')) {
         $('pay').innerHTML = [
@@ -708,21 +670,20 @@ function calcPay() {
             ['Odměna z fondu vedoucího', money(fund)],
             ['Prémie k časové mzdě přímé (' + (state.bonus_pct || 0) + '%)', money(primeP)],
             ['Motivační odměna', money(annB)],
-            ['Obědy Gastro (' + lc + ' ks) — z čisté', '− ' + money(lunchDeduct)],
-            ['Stravenky ks (' + mc + ' ks) — z čisté', '− ' + money(mealDeduct)]
+            ['Obědy Gastro (' + lc + ' ks)', '− ' + money(lunchDeduct)],
+            ['Stravenky ks (' + mc + ' ks)', '− ' + money(mealDeduct)]
         ].map(([k, v]) => `<div class="payline"><span>${k}</span><span><b>${v}</b></span></div>`).join('');
     }
 
     $('gross').textContent = '💼 Hrubá mzda: ' + money(gross);
-    if ($('netBefore')) $('netBefore').textContent = '🧾 Čistá mzda (před jídlem): ' + money(netBeforeFood);
-    $('net').textContent = '💵 K výplatě na účet: ' + money(net);
-    $('meal').textContent = '🍽️ Stravenky: ' + mc + ' ks — ' + money(mc * 110);
+    $('net').textContent = '💵 Čistá mzda (odhad): ' + money(net);
+    $('meal').textContent = '🍽️ Stravenky: ' + mc + ' ks — ' + money(mc * MEAL_INFO_VALUE);
     const cafVal = state.cafeteria_ok ? '1 000,00 Kč' : '0,00 Kč';
     if ($('cafInfo')) {
         $('cafInfo').innerHTML = `🎁 Cafeterie: <b>${cafVal}</b>`;
     }
     state.yearSummary[current.getFullYear()] = state.yearSummary[current.getFullYear()] || {};
-    state.yearSummary[current.getFullYear()][current.getMonth()] = { gross, net, hours: C.hours, mealCount: mc, mealValue: mc * 110, ts: Date.now() };
+    state.yearSummary[current.getFullYear()][current.getMonth()] = { gross, net, hours: C.hours, mealCount: mc, mealValue: mc * MEAL_INFO_VALUE, ts: Date.now() };
     save();
     renderYearSummary();
 }
@@ -770,13 +731,7 @@ function renderCalendar() {
             const isCustom = (state.dayHours && state.dayHours[key] != null);
             const customVal = isCustom ? state.dayHours[key] : null;
 
-            let lunchBadge = '';
-            if (t && state.dayLunch && state.dayLunch[key] !== undefined) {
-                lunchBadge = state.dayLunch[key] ? '<div class="lunch-icon" title="Oběd přidán">🍽️</div>' : '<div class="lunch-icon" title="Bez oběda">🚫</div>';
-            }
-
             html += `<td data-date="${key}" class="${cssClass} ${selectedDate === key ? 'selected' : ''} ${key === todayKey ? 'today' : ''}">
-                 ${lunchBadge}
                  <div class="daynum">${day}${isHoliday(dt) ? ' 🎌' : ''}</div>
                  ${t ? `<span class="badge">${t}</span>` : ''}
                  ${isCustom ? `<span class="edited-hours">${customVal}h</span><span class="edited-icon">⏱️</span>` : ''}
@@ -817,7 +772,6 @@ function renderCalendar() {
     updateHeader();
     bindInputsOnce();
     refreshMonthScopedInputs();
-    updateLunchButtonLabel();
     calcPay();
 }
 
