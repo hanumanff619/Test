@@ -1,41 +1,40 @@
 // ============================================================================
-// Směnářek 1.8.4 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
+// Směnářek 1.8.5 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
 // ============================================================================
 
 const MEAL_DEDUCT = 40;
 const LUNCH_DEDUCT = 40;
 const MEAL_INFO_VALUE = 110;
 
-const MAP12 = { 
-    D: 'D 05:45–18:01', 
-    N: 'N 17:45–06:01', 
-    V: 'Dovolená',
-    L: 'Lékař',
-    LD: 'Lékař / Dovolená',
-    '1/2': 'Půldenní 1/2'
+// Centrální definice všech směn a absencí
+const SHIFT_DEFS = {
+    R:     { label: 'R 06:00–14:31',   defaultH: 8.00,  mode775H: 7.75, afterH: 0.00, nightH: 0.00, hluk: false, isWork: true },
+    RJ:    { label: 'RJ 05:45–14:16',  defaultH: 8.00,  mode775H: 7.75, afterH: 0.00, nightH: 0.25, hluk: false, isWork: true },
+    O:     { label: 'O 13:45–22:01',   defaultH: 7.75,  mode775H: 7.75, afterH: 7.75, nightH: 0.00, hluk: false, isWork: true },
+    D:     { label: 'D 05:45–18:01',   defaultH: 11.25, mode775H: 11.25,afterH: 3.75, nightH: 0.25, hluk: false, isWork: true },
+    N:     { label: 'N 17:45–06:01',   defaultH: 11.25, mode775H: 11.25,afterH: 3.25, nightH: 8.00, hluk: false, isWork: true },
+    F:     { label: 'F 05:45–14:01',   defaultH: 7.75,  mode775H: 7.75, afterH: 0.00, nightH: 0.25, hluk: true,  isWork: true },
+    FO:    { label: 'FO 13:45–22:01',  defaultH: 7.75,  mode775H: 7.75, afterH: 7.75, nightH: 0.00, hluk: true,  isWork: true },
+    F16:   { label: 'F16 05:45–22:01', defaultH: 15.25, mode775H: 15.25,afterH: 7.75, nightH: 0.25, hluk: true,  isWork: true },
+    V:     { label: 'Dovolená (7.5h)', defaultH: 7.50,  mode775H: 7.50, afterH: 0.00, nightH: 0.00, hluk: false, isWork: false },
+    L:     { label: 'Lékař (7.5h)',    defaultH: 7.50,  mode775H: 7.50, afterH: 0.00, nightH: 0.00, hluk: false, isWork: false },
+    LD:    { label: 'Lékař+Dov. (7.5h)',defaultH: 7.50, mode775H: 7.50, afterH: 0.00, nightH: 0.00, hluk: false, isWork: false },
+    '1/2': { label: 'Půl dov. (3.75h)',defaultH: 3.75,  mode775H: 3.75, afterH: 0.00, nightH: 0.00, hluk: false, isWork: false }
 };
 
-const MAP8 = { 
-    R: 'R 06:00–14:31', 
-    RJ: 'RJ 05:45–14:16',
-    V: 'Dovolená',
-    L: 'Lékař',
-    LD: 'Lékař / Dovolená',
-    '1/2': 'Půldenní 1/2'
-};
-
-const MAP775 = { 
-    R: 'R 05:45–14:01', 
-    RJ: 'RJ 05:45–14:16',
-    O: 'O 13:45–22:01', 
-    F: 'F 05:45–14:01 (Hluk)',
-    FO: 'FO 13:45–22:01 (Hluk+Stravenka)',
-    F16: 'F16 05:45–22:01 (Hluk+Oběd+Strav)',
-    V: 'Dovolená',
-    L: 'Lékař',
-    LD: 'Lékař / Dovolená',
-    '1/2': 'Půldenní 1/2'
-};
+// Povolené směny podle zvoleného režimu
+function getModeCodes() {
+    if (state.mode === '7.75') {
+        // V módu 7.75 jen R a O + absence
+        return ['R', 'O', 'V', 'L', 'LD', '1/2'];
+    }
+    if (state.mode === '8') {
+        // V 8h módu klasika + Ferrari
+        return ['R', 'RJ', 'O', 'F', 'FO', 'F16', 'V', 'L', 'LD', '1/2'];
+    }
+    // V 12h módu dvanáctky + Ferrari
+    return ['D', 'N', 'F', 'FO', 'F16', 'V', 'L', 'LD', '1/2'];
+}
 
 let state = JSON.parse(localStorage.getItem('smenarek_state_v181') || '{}');
 
@@ -60,13 +59,7 @@ if (!state.monthMealMinus) state.monthMealMinus = {};
 
 if (!state.avg) {
     state.avg = {
-        net1: null, 
-        h1: null, 
-        net2: null, 
-        h2: null, 
-        net3: null, 
-        h3: null, 
-        avg_manual: null
+        net1: null, h1: null, net2: null, h2: null, net3: null, h3: null, avg_manual: null
     };
 }
 
@@ -74,6 +67,7 @@ if (!state.yearSummary) state.yearSummary = {};
 
 let current = new Date();
 let selectedDate = null;
+let modalState = { dateStr: null, shift: '', hours: 0, isCustom: false };
 
 const $ = id => document.getElementById(id);
 const pad = n => n < 10 ? '0' + n : n;
@@ -105,10 +99,6 @@ function money(x) {
 
 function save() {
     localStorage.setItem('smenarek_state_v181', JSON.stringify(state));
-}
-
-function rShiftNightH(dt) {
-    return 0;
 }
 
 async function setTodayNameday() {
@@ -180,16 +170,11 @@ function updateHeader() {
     const today = new Date();
     const t = state.shifts[ymd(today)] || '—';
     let label = '—';
-    if (t !== '—') {
-        if (t === 'R') {
-            if (state.mode === '7.75') label = 'R 05:45–14:01';
-            else label = isW(today) ? 'R 05:00–13:15' : 'R 06:00–14:31';
-        } else if (t === 'RJ') {
-            label = 'RJ 05:45–14:16';
-        } else if (t === 'F') {
-            label = 'F 05:45–14:01 (Hluk)';
+    if (t !== '—' && SHIFT_DEFS[t]) {
+        if (t === 'R' && state.mode === '7.75') {
+            label = 'R 05:45–14:01 (7.75h)';
         } else {
-            label = (state.mode === '7.75' ? MAP775[t] : (state.mode === '8' ? MAP8[t] : MAP12[t])) || t;
+            label = SHIFT_DEFS[t].label;
         }
     }
     if ($('todayShift')) {
@@ -198,33 +183,10 @@ function updateHeader() {
     setTodayNameday();
 }
 
-function nextCode(cur) {
-    const codes = ["", "R", "RJ", "O", "D", "N", "F", "FO", "F16", "V", "L", "LD", "1/2"];
-    let idx = codes.indexOf(cur);
-    return codes[(idx + 1) % codes.length];
-}
-
-function setShift(dateStr, t, rerender = true) {
-    const valid = ['R', 'RJ', 'O', 'D', 'N', 'F', 'FO', 'F16', 'V', 'L', 'LD', '1/2', ''];
-    if (!valid.includes(t)) return;
-    if (t === '') {
-        delete state.shifts[dateStr];
-        delete state.dayHours[dateStr];
-    } else {
-        state.shifts[dateStr] = t;
-    }
-    save();
-    if (rerender) renderCalendar();
-}
-
 function getDefaultShiftHours(t) {
-    if (t === 'RJ') return 8.0;
-    if (t === '1/2') return 4.0;
-    if (t === 'F16') return 16.25;
-    if (t === 'D' || t === 'N') return 11.25;
-    if (t === 'R' || t === 'O' || t === 'F' || t === 'FO') return state.mode === '8' ? 8.0 : 7.75;
-    if (t === 'V' || t === 'L' || t === 'LD') return 7.50; 
-    return 0;
+    const def = SHIFT_DEFS[t];
+    if (!def) return 0;
+    return state.mode === '7.75' ? def.mode775H : def.defaultH;
 }
 
 function getDayHours(dateStr, t) {
@@ -234,9 +196,158 @@ function getDayHours(dateStr, t) {
     return getDefaultShiftHours(t);
 }
 
+function nextCode(cur) {
+    const codes = ['', ...getModeCodes()];
+    let idx = codes.indexOf(cur);
+    if (idx === -1) return codes[1] || '';
+    return codes[(idx + 1) % codes.length];
+}
+
+function setShift(dateStr, t, rerender = true) {
+    if (t !== '' && !SHIFT_DEFS[t]) return;
+    if (t === '') {
+        delete state.shifts[dateStr];
+        delete state.dayHours[dateStr];
+    } else {
+        state.shifts[dateStr] = t;
+        // Při změně typu směny smažeme případné staré ruční hodiny z jiné směny
+        delete state.dayHours[dateStr];
+    }
+    save();
+    if (rerender) renderCalendar();
+}
+
+// ============================================================================
+// RYCHLÝ EDITOR SMĚNY A HODIN (MODAL)
+// ============================================================================
+
+function openShiftModal(dateStr) {
+    const curShift = state.shifts[dateStr] || getModeCodes()[0] || 'R';
+    const hasCustom = state.dayHours[dateStr] != null;
+    const curHours = hasCustom ? nval(state.dayHours[dateStr]) : getDefaultShiftHours(curShift);
+
+    modalState = {
+        dateStr,
+        shift: curShift,
+        hours: curHours,
+        isCustom: hasCustom
+    };
+
+    const [yy, mm, dd] = dateStr.split('-');
+    $('modalDateTitle').textContent = `Úprava dne ${parseInt(dd, 10)}. ${parseInt(mm, 10)}. ${yy}`;
+
+    renderModalContent();
+    $('shiftModal').classList.add('open');
+}
+
+function closeShiftModal() {
+    $('shiftModal').classList.remove('open');
+}
+
+function renderModalContent() {
+    const codes = getModeCodes();
+    if (!codes.includes(modalState.shift) && SHIFT_DEFS[modalState.shift]) {
+        codes.unshift(modalState.shift);
+    }
+
+    const def = SHIFT_DEFS[modalState.shift];
+    $('modalShiftDesc').textContent = def
+        ? `${def.label} • Základ: ${getDefaultShiftHours(modalState.shift)} h`
+        : 'Vyber typ směny';
+
+    $('modalShiftButtons').innerHTML = codes.map(code => {
+        const active = code === modalState.shift ? 'active' : '';
+        return `<button type="button" class="shift-btn ${active}" data-code="${code}">${code}</button>`;
+    }).join('');
+
+    $('modalShiftButtons').querySelectorAll('.shift-btn').forEach(btn => {
+        btn.onclick = () => {
+            const newCode = btn.dataset.code;
+            modalState.shift = newCode;
+            modalState.hours = getDefaultShiftHours(newCode);
+            modalState.isCustom = false;
+            renderModalContent();
+        };
+    });
+
+    const baseH = getDefaultShiftHours(modalState.shift);
+    const diff = r2(modalState.hours - baseH);
+    let diffText = '';
+    if (diff < 0) diffText = ` (${diff} h)`;
+    else if (diff > 0) diffText = ` (+${diff} h)`;
+
+    $('modalHoursDisplay').textContent = `${r2(modalState.hours)} h${diffText}`;
+    $('modalCustomHours').value = r2(modalState.hours);
+}
+
+function bindModalEvents() {
+    if (window._modalBound) return;
+    window._modalBound = true;
+
+    document.querySelectorAll('#shiftModal .step-btn').forEach(btn => {
+        btn.onclick = () => {
+            const delta = nval(btn.dataset.delta);
+            const nextH = Math.max(0, Math.min(24, r2(modalState.hours + delta)));
+            modalState.hours = nextH;
+            modalState.isCustom = (nextH !== getDefaultShiftHours(modalState.shift));
+            renderModalContent();
+        };
+    });
+
+    $('modalCustomHours').oninput = e => {
+        const val = Math.max(0, Math.min(24, nval(e.target.value)));
+        modalState.hours = val;
+        modalState.isCustom = (val !== getDefaultShiftHours(modalState.shift));
+        const baseH = getDefaultShiftHours(modalState.shift);
+        const diff = r2(val - baseH);
+        $('modalHoursDisplay').textContent = `${r2(val)} h${diff !== 0 ? ` (${diff > 0 ? '+' : ''}${diff} h)` : ''}`;
+    };
+
+    $('modalResetHours').onclick = () => {
+        const baseH = getDefaultShiftHours(modalState.shift);
+        modalState.hours = baseH;
+        modalState.isCustom = false;
+        renderModalContent();
+    };
+
+    $('modalSaveBtn').onclick = () => {
+        if (!modalState.dateStr) return;
+        state.shifts[modalState.dateStr] = modalState.shift;
+        const baseH = getDefaultShiftHours(modalState.shift);
+        if (modalState.isCustom && r2(modalState.hours) !== r2(baseH)) {
+            state.dayHours[modalState.dateStr] = r2(modalState.hours);
+        } else {
+            delete state.dayHours[modalState.dateStr];
+        }
+        selectedDate = modalState.dateStr;
+        save();
+        closeShiftModal();
+        renderCalendar();
+    };
+
+    $('modalDeleteBtn').onclick = () => {
+        if (modalState.dateStr) {
+            setShift(modalState.dateStr, '', false);
+        }
+        closeShiftModal();
+        renderCalendar();
+    };
+
+    $('modalCloseBtn').onclick = closeShiftModal;
+    $('shiftModal').onclick = e => {
+        if (e.target === $('shiftModal')) closeShiftModal();
+    };
+}
+
+// ============================================================================
+// VSTUPY A VÝPOČET STATISTIK A MEZD
+// ============================================================================
+
 function bindInputsOnce() {
     if (window._inputsBound) return;
     window._inputsBound = true;
+
+    bindModalEvents();
 
     ['rate_base', 'rate_odpo', 'rate_noc', 'rate_vikend'].forEach(id => {
         const el = $(id);
@@ -375,9 +486,16 @@ function bindInputsOnce() {
             renderCalendar();
         };
     }
+    if ($('editDayBtn')) {
+        $('editDayBtn').onclick = () => {
+            const target = selectedDate || ymd(new Date());
+            openShiftModal(target);
+        };
+    }
     if ($('setToday')) {
         $('setToday').onclick = () => {
             const k = ymd(new Date());
+            selectedDate = k;
             setShift(k, nextCode(state.shifts[k] || ''));
         };
     }
@@ -427,7 +545,9 @@ function updateStats() {
     const m = current.getMonth();
     const last = new Date(y, m + 1, 0);
 
-    let dDay = 0, nDay = 0, vacDays = 0, docDays = 0, hours = 0, nightH = 0, afterH = 0, weekendH = 0, holWorkedH = 0, rDays = 0, oDays = 0, fDays = 0;
+    let dDay = 0, nDay = 0, vacDays = 0, docDays = 0;
+    let hours = 0, nightH = 0, afterH = 0, weekendH = 0, holWorkedH = 0, hlukH = 0;
+    let rDays = 0, oDays = 0, fDays = 0;
     let vacHours = 0, docHours = 0, unworkedHolHours = 0;
     let continuousH = 0;
     let workDaysCount = 0;
@@ -441,52 +561,74 @@ function updateStats() {
 
         if (!isWk) {
             workDaysCount++;
-            if (isH && (!t || t === 'V' || t === 'L' || t === 'LD')) {
-                if (!t) unworkedHolHours += 7.50;
+            // Svátek mimo práci v pracovní den = 7.50 h
+            if (isH && !t) {
+                unworkedHolHours += 7.50;
             }
         }
 
-        if (!t) continue;
-        
-        let curH = getDayHours(key, t);
+        if (!t || !SHIFT_DEFS[t]) continue;
 
-        if (t === 'V') { 
-            vacDays++; vacHours += curH; 
-        } else if (t === 'L') { 
-            docDays++; docHours += curH; 
-        } else if (t === 'LD') { 
-            vacDays += 0.5; docDays += 0.5; vacHours += (curH / 2); docHours += (curH / 2);
-        } else if (t === 'R' || t === 'RJ' || t === 'O' || t === 'F' || t === 'FO' || t === 'F16' || t === '1/2') {
-            if (t === 'F' || t === 'FO' || t === 'F16') {
-                fDays += (t === 'F16' ? 2 : 1); 
-                hours += curH; 
-                afterH += (t === 'F' ? 0 : 7.75);
-                if (isH) holWorkedH += curH;
-                if (isWk) weekendH += curH;
-            } else {
-                if (t === 'O') oDays++; else rDays++;
-                hours += curH;
-                if (t === 'O') afterH += 7.75;
+        const def = SHIFT_DEFS[t];
+        const curH = getDayHours(key, t);
+        const baseH = getDefaultShiftHours(t);
+        const ratio = baseH > 0 ? Math.min(1, curH / baseH) : 1;
 
-                if (t === 'RJ') {
-                    nightH += 0.25;
-                } else {
-                    nightH += rShiftNightH(dt);
-                }
+        if (t === 'V') {
+            vacDays += 1;
+            vacHours += curH;
+        } else if (t === '1/2') {
+            vacDays += 0.5;
+            vacHours += curH; // 3.75 h
+        } else if (t === 'L') {
+            docDays += 1;
+            docHours += curH; // 7.50 h
+        } else if (t === 'LD') {
+            vacDays += 0.5;
+            docDays += 0.5;
+            vacHours += curH / 2; // 3.75 h
+            docHours += curH / 2; // 3.75 h
+        } else if (def.isWork) {
+            hours += curH;
 
-                if (isWk) weekendH += curH;
-                if (isH) holWorkedH += curH;
+            // Příplatky se při zkrácení směny (odchod dřív) poměrně oříznou
+            if (t === 'O' || t === 'FO') {
+                afterH += curH;
+            } else if (def.afterH > 0) {
+                afterH += def.afterH * ratio;
             }
-        } else if (t === 'D') {
-            dDay++; hours += curH; afterH += 3.75; continuousH += curH;
-            if (isWk) weekendH += curH; 
+
+            if (def.nightH > 0) {
+                // U N (8h noční od 22:00) se při odchodu dřív krátí konec noci
+                if (t === 'N' && curH < baseH) {
+                    nightH += Math.max(0, def.nightH - (baseH - curH));
+                } else {
+                    nightH += def.nightH * ratio;
+                }
+            }
+
+            if (def.hluk) {
+                hlukH += curH;
+            }
+
+            if (isWk) weekendH += curH;
             if (isH) holWorkedH += curH;
-        } else if (t === 'N') {
-            nDay++; hours += curH; afterH += 4; nightH += 7.25; continuousH += curH;
-            if (isWk) weekendH += curH; 
-            if (isH) holWorkedH += curH;
-            const nextDay = new Date(y, m, i + 1);
-            if (isHoliday(nextDay)) holWorkedH += 6;
+
+            if (t === 'D') {
+                dDay++;
+                continuousH += curH;
+            } else if (t === 'N') {
+                nDay++;
+                continuousH += curH;
+                const nextDay = new Date(y, m, i + 1);
+                if (isHoliday(nextDay) && curH >= 6) holWorkedH += 6;
+            } else if (t === 'F' || t === 'FO' || t === 'F16') {
+                fDays += (t === 'F16' ? 2 : 1);
+            } else if (t === 'O') {
+                oDays++;
+            } else {
+                rDays++;
+            }
         }
     }
 
@@ -510,6 +652,7 @@ function updateStats() {
         $('substats').innerHTML = [
             `<div class="payline"><span>Odpolední hodiny</span><span><b>${r2(afterH)}</b> h</span></div>`,
             `<div class="payline"><span>Noční hodiny (22–6)</span><span><b>${r2(nightH)}</b> h</span></div>`,
+            `<div class="payline"><span>Hlukové hodiny (6 Kč/h)</span><span><b>${r2(hlukH)}</b> h</span></div>`,
             `<div class="payline"><span>Víkendové hodiny</span><span><b>${r2(weekendH)}</b> h</span></div>`,
             `<div class="payline"><span>Nepřetržitý provoz (D+N)</span><span><b>${r2(continuousH)}</b> h</span></div>`,
             `<div class="payline"><span>Přesčas měsíc (nad fond)</span><span><b>${r2(autoOT)}</b> h</span></div>`,
@@ -517,7 +660,11 @@ function updateStats() {
             `<div class="payline" style="color:var(--goodtext)"><span>Celkové zaplacené hodiny (základ)</span><span><b>${r2(paidBaseHours)}</b> h</span></div>`
         ].join('');
     }
-    state._calc = { hours, paidBaseHours, vacHours, docHours, unworkedHolHours, afterH, nightH, weekendH, continuousH, vacDays, docDays, holWorkedH, autoOT, finalOT, fDays, monthFundHours };
+    state._calc = {
+        hours, paidBaseHours, vacHours, docHours, unworkedHolHours,
+        afterH, nightH, hlukH, weekendH, continuousH, vacDays, docDays,
+        holWorkedH, autoOT, finalOT, fDays, monthFundHours
+    };
     save();
 }
 
@@ -550,10 +697,13 @@ function avgRate() {
 
 function calcPay() {
     const avg = avgRate();
-    const C = state._calc || { hours: 0, paidBaseHours: 0, vacHours: 0, docHours: 0, unworkedHolHours: 0, afterH: 0, nightH: 0, weekendH: 0, continuousH: 0, vacDays: 0, docDays: 0, holWorkedH: 0, autoOT: 0, finalOT: 0, fDays: 0, monthFundHours: 0 };
+    const C = state._calc || {
+        hours: 0, paidBaseHours: 0, vacHours: 0, docHours: 0, unworkedHolHours: 0,
+        afterH: 0, nightH: 0, hlukH: 0, weekendH: 0, continuousH: 0, vacDays: 0,
+        docDays: 0, holWorkedH: 0, autoOT: 0, finalOT: 0, fDays: 0, monthFundHours: 0
+    };
     const ymKey = ym(current);
     const effB = nval(state.monthRates[ymKey]) || nval(state.rates['rate_base']) || 148.50;
-    
     const manualOT = nval(state.monthOvertime[ymKey]);
 
     const r = {
@@ -564,70 +714,65 @@ function calcPay() {
         nep: manualOT
     };
 
-    const vacPay = avg * C.vacHours;                          
-    const unworkedHolPay = avg * C.unworkedHolHours;           
-    const docPay = avg * C.docHours;                          
+    const vacPay = avg * C.vacHours;
+    const unworkedHolPay = avg * C.unworkedHolHours;
+    const docPay = avg * C.docHours;
 
-    const basePay = r.b * C.paidBaseHours;                            
-    const holWorkedPay = avg * 1.25 * C.holWorkedH;           
+    const basePay = r.b * C.paidBaseHours;
+    const holWorkedPay = avg * 1.25 * C.holWorkedH;
     
     const totalOT = C.finalOT + r.nep;
-    const otExtraPay = (avg * 0.25) * totalOT;                 
+    const otExtraPay = (avg * 0.25) * totalOT;
     
-    const weekPay = r.v * C.weekendH;                         
-    const nightPay = r.n * C.nightH;                          
-    const odpoPay = r.o * C.afterH;                           
-    const hlukPay = C.fDays * (7.75 * 6);                     
+    const weekPay = r.v * C.weekendH;
+    const nightPay = r.n * C.nightH;
+    const odpoPay = r.o * C.afterH;
+    const hlukPay = C.hlukH * 6;
     const continuousPay = C.continuousH * 4;
 
     const currentMonth = current.getMonth();
-    let annB = 0;
-    if (currentMonth === 5 || currentMonth === 10) {
-        annB = 7000;
-    } else {
-        annB = nval(state.annual_bonus);
-    }
+    let annB = (currentMonth === 5 || currentMonth === 10) ? 7000 : nval(state.annual_bonus);
 
-    const fund = nval(state.monthFunds[ymKey]);               
-    const primeP = basePay * (nval(state.bonus_pct) / 100);   
+    const fund = nval(state.monthFunds[ymKey]);
+    const primeP = basePay * (nval(state.bonus_pct) / 100);
 
     let mc = 0, lc = 0, satB = 0;
     for (let i = 1; i <= daysIn(current.getFullYear(), current.getMonth()); i++) {
         const dt = new Date(current.getFullYear(), current.getMonth(), i);
-        const t = state.shifts[ymd(dt)];
-        if (!t || t === 'V' || t === 'L' || t === 'LD') continue;
+        const key = ymd(dt);
+        const t = state.shifts[key];
+        if (!t || !SHIFT_DEFS[t] || !SHIFT_DEFS[t].isWork) continue;
+
+        const curH = getDayHours(key, t);
+        if (curH < 3) continue; // Zákonný nárok na stravenku až od 3 odpracovaných hodin
+
         const noL = isSat(dt) || isHoliday(dt);
 
         if (t === 'N') {
-            mc += 2;
-        } else if (t === 'D') { 
-            if (isW(dt)) mc += 2; 
-            else { mc += 1; if(!noL) lc++; else mc++; } 
-        } else if (t === 'R' || t === 'RJ' || t === 'O' || t === 'F' || t === 'FO' || t === 'F16' || t === '1/2') { 
+            mc += (curH >= 9 ? 2 : 1);
+        } else if (t === 'D') {
+            if (isW(dt)) mc += (curH >= 9 ? 2 : 1);
+            else {
+                mc += 1;
+                if (!noL) lc++; else if (curH >= 9) mc++;
+            }
+        } else if (t === 'F16') {
+            mc += 1;
+            if (curH >= 9) {
+                if (!noL) lc += 1; else mc += 1;
+            }
+        } else if (t === 'O' || t === 'FO') {
+            mc += 1;
+        } else if (t === 'R' || t === 'RJ' || t === 'F') {
             if ((t === 'R' || t === 'RJ') && isSat(dt)) satB += 500;
-            
-            if (t === 'FO') {
-                mc += 1; 
-            } else if (t === 'F16') {
-                mc += 1; lc += 1;
-            } else if (state.mode === '7.75') {
-                if (t === 'O' || t === 'F') mc += 1; 
-                else if (t === 'R' || t === 'RJ') {
-                    if (isW(dt)) mc += 1;
-                    else if (!isHoliday(dt)) {
-                        if (!noL) lc++; else mc++;
-                    }
-                }
+            if (isW(dt) || isHoliday(dt)) {
+                mc += 1;
             } else {
-                if (isW(dt)) mc += 1; 
-                else if (!isHoliday(dt)) {
-                    if(!noL) lc++; else mc++; 
-                }
+                if (!noL) lc++; else mc++;
             }
         }
     }
 
-    // Korekce obědů a stravenek podle zadaných + / − políček pro daný měsíc
     const lPlus = nval(state.monthLunchPlus[ymKey]);
     const lMinus = nval(state.monthLunchMinus[ymKey]);
     const mPlus = nval(state.monthMealPlus[ymKey]);
@@ -636,21 +781,17 @@ function calcPay() {
     lc = Math.max(0, lc + lPlus - lMinus);
     mc = Math.max(0, mc + mPlus - mMinus);
 
-    const mealDeduct = mc * MEAL_DEDUCT;                      
-    const lunchDeduct = lc * LUNCH_DEDUCT;                    
+    const mealDeduct = mc * MEAL_DEDUCT;
+    const lunchDeduct = lc * LUNCH_DEDUCT;
     
-    // 1. Hrubá mzda (cafeterie jde úplně mimo mzdu, odvody i daň)
     const gross = basePay + odpoPay + nightPay + weekPay + holWorkedPay + otExtraPay + primeP + vacPay + docPay + unworkedHolPay + annB + fund + satB + hlukPay + continuousPay;
 
-    // 2. Odvody zaměstnance (7,1 % sociální + 4,5 % zdravotní)
     const soc = Math.ceil(gross * 0.071);
     const hlth = Math.ceil(gross * 0.045);
 
-    // 3. Záloha na daň z příjmu (15 % ze základu zaokrouhleného na celé stokoruny nahoru, minus sleva 2 570 Kč)
     const taxBase = Math.ceil(gross / 100) * 100;
     const tax = Math.max(0, Math.ceil(taxBase * 0.15) - 2570);
 
-    // 4. Čistá mzda (odečet obědů a stravenek až z vypočtené čisté mzdy)
     const net = gross - soc - hlth - tax - (mealDeduct + lunchDeduct);
 
     if ($('pay')) {
@@ -661,10 +802,10 @@ function calcPay() {
             ['Mzda časová přímá (' + r2(C.paidBaseHours) + 'h)', money(basePay)],
             ['Práce ve svátek 125%', money(holWorkedPay)],
             ['Příplatek za přesčas 25% (' + r2(totalOT) + 'h)', money(otExtraPay)],
-            ['Přípl. za práci v So Ne 40,-', money(weekPay)],
-            ['Přípl. za práci v noci - 30', money(nightPay)],
-            ['Přípl. za II. směnu - 10', money(odpoPay)],
-            ['Přípl. za obtížné prac. podmínky', money(hlukPay)],
+            ['Přípl. za práci v So Ne', money(weekPay)],
+            ['Přípl. za práci v noci', money(nightPay)],
+            ['Přípl. za II. směnu', money(odpoPay)],
+            ['Přípl. za obtížné prac. podmínky (' + r2(C.hlukH) + 'h)', money(hlukPay)],
             ['Přípl. za práci v nepřetržitém režimu', money(continuousPay)],
             ['Přípl. za ranní směny v sobotu', money(satB)],
             ['Odměna z fondu vedoucího', money(fund)],
@@ -706,6 +847,10 @@ function renderYearSummary() {
 
 function renderCalendar() {
     document.body.className = state.mode === '8' ? 'mode8' : (state.mode === '7.75' ? 'mode775' : '');
+    if ($('mode12')) $('mode12').classList.toggle('active-mode', state.mode === '12');
+    if ($('mode8')) $('mode8').classList.toggle('active-mode', state.mode === '8');
+    if ($('mode775')) $('mode775').classList.toggle('active-mode', state.mode === '7.75');
+
     applyBackground();
     const y = current.getFullYear();
     const m = current.getMonth();
@@ -742,32 +887,36 @@ function renderCalendar() {
         if (day > total) break;
     }
     $('cal').innerHTML = html + "</tbody>";
+
     $('cal').querySelectorAll('td[data-date]').forEach(td => {
+        let pressTimer = null;
+        let longPressed = false;
+
+        td.addEventListener('touchstart', () => {
+            longPressed = false;
+            pressTimer = setTimeout(() => {
+                longPressed = true;
+                selectedDate = td.dataset.date;
+                openShiftModal(td.dataset.date);
+            }, 420);
+        }, { passive: true });
+
+        td.addEventListener('touchend', () => clearTimeout(pressTimer));
+        td.addEventListener('touchmove', () => clearTimeout(pressTimer));
+
         td.onclick = () => {
+            if (longPressed) return;
             const dateStr = td.dataset.date;
-            
             if (selectedDate === dateStr && state.shifts[dateStr]) {
-                const curH = getDayHours(dateStr, state.shifts[dateStr]);
-                const inputVal = prompt(`Upravit odpracované hodiny pro ${dateStr} (směna ${state.shifts[dateStr]}):\n(Nechte prázdné pro návrat k původním hodinám)`, curH);
-                
-                if (inputVal !== null) {
-                    if (inputVal.trim() === '') {
-                        delete state.dayHours[dateStr];
-                    } else {
-                        state.dayHours[dateStr] = nval(inputVal);
-                    }
-                    save();
-                    renderCalendar();
-                } else {
-                    selectedDate = null;
-                    renderCalendar();
-                }
+                // Druhé klepnutí na již vybraný den otevře rychlý editor
+                openShiftModal(dateStr);
             } else {
                 selectedDate = dateStr;
                 setShift(dateStr, nextCode(state.shifts[dateStr] || ''));
             }
         };
     });
+
     updateStats();
     updateHeader();
     bindInputsOnce();
